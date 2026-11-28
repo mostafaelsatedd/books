@@ -21,7 +21,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Download the two book ZIP files
+      - name: Download the two book ZIP files and JSZip library
         shell: bash
         run: |
           set -euo pipefail
@@ -32,8 +32,11 @@ jobs:
           curl --retry 3 --fail --location \
             "https://github.com/mostafaelsatedd/books/releases/download/1.0.0/noor.albyan.2.zip" \
             --output /tmp/noor-part2.zip
+          curl --retry 3 --fail --location \
+            "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" \
+            --output /tmp/jszip.min.js
 
-      - name: Build one HTML file with both ZIP files embedded
+      - name: Build a single HTML file with both ZIP archives embedded
         shell: bash
         run: |
           python3 - <<'PY'
@@ -42,6 +45,7 @@ jobs:
 
           part1 = base64.b64encode(Path("/tmp/noor-part1.zip").read_bytes()).decode("ascii")
           part2 = base64.b64encode(Path("/tmp/noor-part2.zip").read_bytes()).decode("ascii")
+          jszip = Path("/tmp/jszip.min.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
 
           html = r"""<!doctype html>
           <html lang="ar" dir="rtl">
@@ -61,14 +65,16 @@ jobs:
               button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:12px 17px;background:#e6e3d8;color:#1c372f}
               button.active,.primary{background:#1b5143;color:white}
               button:disabled{opacity:.4;cursor:not-allowed}
-              #status{min-height:44px;padding:12px 14px;border-radius:12px;background:#fff;border:1px solid #e6e1d5;line-height:1.7}
+              #status{min-height:50px;padding:12px 14px;border-radius:12px;background:#fff;border:1px solid #e6e1d5;line-height:1.7}
               .viewer{margin-top:14px;background:#fff;border:1px solid #e6e1d5;border-radius:18px;padding:12px;min-height:300px;display:flex;align-items:center;justify-content:center}
               #pageImage{display:none;max-width:100%;max-height:72vh;object-fit:contain}
-              .empty{color:#6a786f;text-align:center;line-height:2}
+              .empty{color:#6a786f;text-align:center;line-height:2;padding:18px}
               .controls{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:14px 0}
               #counter{min-width:105px;text-align:center;font-weight:bold}
               .note{font-size:12px;color:#6b786f;text-align:center;line-height:1.8;margin:12px}
-              @media(max-width:520px){.shell{padding:12px}.parts button{flex:1;padding:12px 8px}.viewer{min-height:240px}}
+              .loading{display:inline-block;width:15px;height:15px;border:2px solid #d6dfd9;border-top-color:#1b5143;border-radius:50%;vertical-align:middle;animation:spin .8s linear infinite;margin-left:7px}
+              @keyframes spin{to{transform:rotate(360deg)}}
+              @media(max-width:520px){.shell{padding:12px}header{padding:23px 14px}.parts button{flex:1;padding:12px 8px}.viewer{min-height:240px}}
             </style>
           </head>
           <body>
@@ -78,115 +84,164 @@ jobs:
                 <p>الجزء الأول والثاني — اختر الجزء لعرض صفحاته داخل التطبيق</p>
               </header>
               <nav class="parts" aria-label="أجزاء الكتاب">
-                <button id="part1Btn" class="active" onclick="openPart(1)">الجزء الأول</button>
-                <button id="part2Btn" onclick="openPart(2)">الجزء الثاني</button>
+                <button id="part1Btn" class="active" type="button">الجزء الأول</button>
+                <button id="part2Btn" type="button">الجزء الثاني</button>
               </nav>
-              <div id="status" role="status">جارٍ تجهيز قارئ الكتاب. يتطلب فتح الصفحات اتصالًا بالإنترنت أول مرة.</div>
+              <div id="status" role="status" aria-live="polite">جارٍ تحميل قارئ الكتاب...</div>
               <section class="viewer">
-                <div id="empty" class="empty">اختر الجزء لعرض صفحات الكتاب.</div>
+                <div id="empty" class="empty">سيظهر الكتاب هنا بعد تجهيز الصفحات.</div>
                 <img id="pageImage" alt="صفحة من كتاب نور البيان">
               </section>
               <div class="controls">
-                <button id="prevBtn" onclick="movePage(-1)" disabled>السابق</button>
+                <button id="prevBtn" type="button" disabled>السابق</button>
                 <span id="counter">— / —</span>
-                <button id="nextBtn" class="primary" onclick="movePage(1)" disabled>التالي</button>
+                <button id="nextBtn" class="primary" type="button" disabled>التالي</button>
               </div>
-              <p class="note">يتم فك ضغط ملف الجزء داخل المتصفح لعرض الصور. لا يتم تنزيل ملف ZIP كتطبيق منفصل.</p>
+              <p class="note">يحتوي هذا الملف على أرشيفي ZIP للكتاب. يتم فك ضغط الجزء المختار داخل المتصفح لعرض صفحاته.</p>
             </main>
-            <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+
+            <script>__JSZIP_LIBRARY__</script>
+
+            <script type="application/octet-stream" id="zip-part1">__ZIP_PART1_BASE64__</script>
+            <script type="application/octet-stream" id="zip-part2">__ZIP_PART2_BASE64__</script>
+
             <script>
-              const embedded = {
-                1: "__ZIP_PART1_BASE64__",
-                2: "__ZIP_PART2_BASE64__"
-              };
-              const archiveCache = {};
-              let currentPart = 1, pages = [], pageIndex = 0, currentObjectUrl = null;
+              (() => {
+                const statusBox = document.getElementById("status");
+                const empty = document.getElementById("empty");
+                const img = document.getElementById("pageImage");
+                const counter = document.getElementById("counter");
+                const prevBtn = document.getElementById("prevBtn");
+                const nextBtn = document.getElementById("nextBtn");
+                const part1Btn = document.getElementById("part1Btn");
+                const part2Btn = document.getElementById("part2Btn");
 
-              const statusBox = document.getElementById("status");
-              const img = document.getElementById("pageImage");
-              const empty = document.getElementById("empty");
-              const counter = document.getElementById("counter");
-              const prevBtn = document.getElementById("prevBtn");
-              const nextBtn = document.getElementById("nextBtn");
+                const archiveCache = {};
+                let currentPart = 1;
+                let pages = [];
+                let pageIndex = 0;
+                let currentObjectUrl = null;
 
-              function naturalSort(a,b) {
-                return a.localeCompare(b, "en", {numeric:true, sensitivity:"base"});
-              }
-
-              async function openPart(part) {
-                currentPart = part;
-                document.getElementById("part1Btn").classList.toggle("active", part === 1);
-                document.getElementById("part2Btn").classList.toggle("active", part === 2);
-                statusBox.textContent = "جارٍ تجهيز الجزء " + (part === 1 ? "الأول" : "الثاني") + " وفك ضغطه داخل المتصفح...";
-                empty.style.display = "block";
-                empty.textContent = "جارٍ تحميل صفحات الكتاب...";
-                img.style.display = "none";
-                prevBtn.disabled = nextBtn.disabled = true;
-
-                try {
-                  if (!window.JSZip) throw new Error("تعذر تحميل مكتبة فك الضغط. تحقق من اتصال الإنترنت ثم أعد فتح الصفحة.");
-                  if (!archiveCache[part]) {
-                    archiveCache[part] = await JSZip.loadAsync(embedded[part], {base64:true});
-                  }
-                  const zip = archiveCache[part];
-                  pages = Object.keys(zip.files)
-                    .filter(name => !zip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name))
-                    .sort(naturalSort);
-
-                  if (!pages.length) {
-                    throw new Error("لم يتم العثور على صور صفحات داخل ملف هذا الجزء.");
-                  }
-
-                  pageIndex = 0;
-                  statusBox.textContent = "تم تجهيز الجزء " + (part === 1 ? "الأول" : "الثاني") + " — عدد الصفحات: " + pages.length;
-                  await showPage();
-                } catch (error) {
-                  empty.textContent = error.message || "حدث خطأ أثناء فتح الكتاب.";
-                  statusBox.textContent = "تعذر فتح هذا الجزء.";
-                  counter.textContent = "— / —";
-                  console.error(error);
+                function setStatus(message, loading = false) {
+                  statusBox.innerHTML = loading ? '<span class="loading"></span>' + message : message;
                 }
-              }
 
-              async function showPage() {
-                const zip = archiveCache[currentPart];
-                const file = zip.file(pages[pageIndex]);
-                const blob = await file.async("blob");
-                if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
-                currentObjectUrl = URL.createObjectURL(blob);
-                img.onload = () => {
-                  img.style.display = "block";
-                  empty.style.display = "none";
-                };
-                img.onerror = () => {
+                function naturalSort(a, b) {
+                  return a.localeCompare(b, "en", {numeric:true, sensitivity:"base"});
+                }
+
+                async function openPart(part) {
+                  currentPart = part;
+                  part1Btn.classList.toggle("active", part === 1);
+                  part2Btn.classList.toggle("active", part === 2);
+                  part1Btn.disabled = part2Btn.disabled = true;
+                  prevBtn.disabled = nextBtn.disabled = true;
                   img.style.display = "none";
                   empty.style.display = "block";
-                  empty.textContent = "تعذر عرض هذه الصفحة.";
-                };
-                img.src = currentObjectUrl;
-                counter.textContent = (pageIndex + 1) + " / " + pages.length;
-                prevBtn.disabled = pageIndex === 0;
-                nextBtn.disabled = pageIndex === pages.length - 1;
-              }
+                  empty.textContent = "جارٍ فك ضغط الملف وتجهيز الصفحات...";
+                  counter.textContent = "— / —";
+                  setStatus("جارٍ تجهيز الجزء " + (part === 1 ? "الأول" : "الثاني") + "...", true);
 
-              async function movePage(direction) {
-                const next = pageIndex + direction;
-                if (next < 0 || next >= pages.length) return;
-                pageIndex = next;
-                await showPage();
-              }
+                  try {
+                    if (!window.JSZip) {
+                      throw new Error("تعذر تحميل أداة قراءة ZIP المدمجة في الصفحة. أعد تحميل الصفحة.");
+                    }
 
-              window.addEventListener("beforeunload", () => {
-                if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
-              });
+                    if (!archiveCache[part]) {
+                      const dataNode = document.getElementById("zip-part" + part);
+                      const encoded = dataNode ? dataNode.textContent.trim() : "";
+                      if (!encoded) throw new Error("بيانات ملف الجزء غير موجودة داخل صفحة HTML.");
+                      archiveCache[part] = await JSZip.loadAsync(encoded, {base64:true});
+                    }
+
+                    const zip = archiveCache[part];
+                    pages = Object.keys(zip.files)
+                      .filter(name => !zip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name))
+                      .sort(naturalSort);
+
+                    if (!pages.length) {
+                      const names = Object.keys(zip.files).filter(name => !zip.files[name].dir);
+                      throw new Error("لم يتم العثور على صور صفحات. عدد الملفات داخل ZIP: " + names.length);
+                    }
+
+                    pageIndex = 0;
+                    setStatus("تم تجهيز الجزء " + (part === 1 ? "الأول" : "الثاني") + " — عدد الصفحات: " + pages.length);
+                    await showPage();
+                  } catch (error) {
+                    empty.style.display = "block";
+                    empty.textContent = error && error.message ? error.message : "حدث خطأ أثناء فتح الكتاب.";
+                    setStatus("تعذر فتح هذا الجزء. راجع اتصال الإنترنت ثم حاول مرة أخرى.");
+                    console.error(error);
+                  } finally {
+                    part1Btn.disabled = part2Btn.disabled = false;
+                  }
+                }
+
+                async function showPage() {
+                  try {
+                    const zip = archiveCache[currentPart];
+                    const file = zip.file(pages[pageIndex]);
+                    if (!file) throw new Error("ملف الصفحة غير موجود داخل الأرشيف.");
+                    const blob = await file.async("blob");
+                    if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+                    currentObjectUrl = URL.createObjectURL(blob);
+
+                    img.onload = () => {
+                      img.style.display = "block";
+                      empty.style.display = "none";
+                    };
+                    img.onerror = () => {
+                      img.style.display = "none";
+                      empty.style.display = "block";
+                      empty.textContent = "تعذر عرض صورة الصفحة.";
+                    };
+                    img.src = currentObjectUrl;
+                    counter.textContent = (pageIndex + 1) + " / " + pages.length;
+                    prevBtn.disabled = pageIndex === 0;
+                    nextBtn.disabled = pageIndex === pages.length - 1;
+                  } catch (error) {
+                    empty.style.display = "block";
+                    empty.textContent = error.message || "تعذر تجهيز الصفحة.";
+                  }
+                }
+
+                async function movePage(direction) {
+                  const next = pageIndex + direction;
+                  if (next < 0 || next >= pages.length) return;
+                  pageIndex = next;
+                  await showPage();
+                }
+
+                part1Btn.addEventListener("click", () => openPart(1));
+                part2Btn.addEventListener("click", () => openPart(2));
+                prevBtn.addEventListener("click", () => movePage(-1));
+                nextBtn.addEventListener("click", () => movePage(1));
+
+                window.addEventListener("error", event => {
+                  setStatus("حدث خطأ في قارئ الكتاب: " + (event.message || "خطأ غير معروف"));
+                });
+                window.addEventListener("unhandledrejection", event => {
+                  setStatus("حدث خطأ أثناء تجهيز الكتاب: " + (event.reason?.message || event.reason || "خطأ غير معروف"));
+                });
+                window.addEventListener("beforeunload", () => {
+                  if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+                });
+
+                // افتح الجزء الأول تلقائيًا حتى لا تظهر الصفحة فارغة عند الدخول.
+                openPart(1);
+              })();
             </script>
           </body>
           </html>"""
 
-          html = html.replace("__ZIP_PART1_BASE64__", part1)
-          html = html.replace("__ZIP_PART2_BASE64__", part2)
+          html = (html
+              .replace("__JSZIP_LIBRARY__", jszip)
+              .replace("__ZIP_PART1_BASE64__", part1)
+              .replace("__ZIP_PART2_BASE64__", part2))
           Path("site/index.html").write_text(html, encoding="utf-8")
-          print("Created one HTML page with both ZIP archives embedded.")
+          print("Created one self-contained HTML file with both ZIP archives embedded.")
+          print("Embedded ZIP 1:", len(part1), "base64 characters")
+          print("Embedded ZIP 2:", len(part2), "base64 characters")
           print("HTML size:", Path("site/index.html").stat().st_size, "bytes")
           PY
 
