@@ -1,4 +1,4 @@
-name: Publish Noor Al-Bayan book
+name: Publish Noor Al-Bayan embedded ZIP book
 
 on:
   workflow_dispatch:
@@ -21,208 +21,173 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Download the two book archives
+      - name: Download the two book ZIP files
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p site/part1 site/part2
+          mkdir -p site
           curl --retry 3 --fail --location \
             "https://github.com/mostafaelsatedd/books/releases/download/1.0.0/noor.albayan.1.zip" \
             --output /tmp/noor-part1.zip
           curl --retry 3 --fail --location \
             "https://github.com/mostafaelsatedd/books/releases/download/1.0.0/noor.albyan.2.zip" \
             --output /tmp/noor-part2.zip
-          unzip -q /tmp/noor-part1.zip -d site/part1
-          unzip -q /tmp/noor-part2.zip -d site/part2
 
-      - name: Prepare HTML pages or create image book readers
+      - name: Build one HTML file with both ZIP files embedded
         shell: bash
         run: |
-          set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          from urllib.parse import quote
-          from html import escape
-          import json
-          import re
+          import base64
 
-          root = Path("site")
-          image_exts = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+          part1 = base64.b64encode(Path("/tmp/noor-part1.zip").read_bytes()).decode("ascii")
+          part2 = base64.b64encode(Path("/tmp/noor-part2.zip").read_bytes()).decode("ascii")
 
-          def natural_key(path):
-              return [int(part) if part.isdigit() else part.lower()
-                      for part in re.split(r"(\d+)", path.as_posix())]
-
-          def inspect_part(folder):
-              files = [p for p in folder.rglob("*") if p.is_file()]
-              html_files = [p for p in files if p.suffix.lower() in {".html", ".htm"}]
-              if html_files:
-                  indexes = [p for p in html_files if p.name.lower() in {"index.html", "index.htm"}]
-                  candidates = indexes or html_files
-                  entry = sorted(candidates, key=lambda p: (len(p.parts), str(p).lower()))[0]
-                  return ("html", entry, [])
-              images = sorted(
-                  [p for p in files if p.suffix.lower() in image_exts],
-                  key=lambda p: natural_key(p.relative_to(folder))
-              )
-              if images:
-                  return ("images", None, images)
-              sample = "\n".join(str(p.relative_to(root)) for p in files[:40])
-              raise SystemExit(f"No HTML pages or book images found in {folder}. Files:\n{sample}")
-
-          def create_image_reader(folder, part_number, image_paths):
-              urls = [
-                  quote(p.relative_to(folder).as_posix(), safe="/")
-                  for p in image_paths
-              ]
-              pages_json = json.dumps(urls, ensure_ascii=False).replace("</", "<\\/")
-              title = f"نور البيان - الجزء {part_number}"
-              template = r"""<!doctype html>
+          html = r"""<!doctype html>
           <html lang="ar" dir="rtl">
           <head>
             <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=3">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
             <meta name="theme-color" content="#173c35">
-            <title>__TITLE__</title>
+            <title>كتاب نور البيان</title>
             <style>
               *{box-sizing:border-box}
-              body{margin:0;background:#f3f1eb;color:#213b32;font-family:Tahoma,Arial,sans-serif}
-              header{position:sticky;top:0;z-index:5;padding:14px 12px;background:#173f36;color:#fff;box-shadow:0 3px 14px #142d2530}
-              .top{max-width:900px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:10px}
-              h1{margin:0;font-size:18px}
-              .count{font-size:13px;color:#e6eee9;white-space:nowrap}
-              main{max-width:980px;margin:16px auto;padding:0 10px}
-              .toolbar{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-              button,select{border:1px solid #d9d6ca;border-radius:10px;background:#fff;color:#214237;padding:10px 13px;font:inherit;font-size:14px}
-              button:disabled{opacity:.4}
-              .stage{min-height:55vh;display:grid;place-items:center;overflow:auto;padding:8px;border:1px solid #e2ded2;border-radius:15px;background:#fff;box-shadow:0 8px 26px #23372a10}
-              #bookPage{display:block;width:100%;height:auto;max-width:100%;object-fit:contain;border-radius:3px}
-              .hint{text-align:center;color:#727c74;font-size:12px;line-height:1.8;margin:12px 0 24px}
-              @media(max-width:500px){header{padding:12px 10px}h1{font-size:16px}main{margin:10px auto}.stage{min-height:48vh;padding:4px}button,select{padding:9px 10px}}
+              body{margin:0;background:#f5f3ec;color:#1c372f;font-family:Tahoma,Arial,sans-serif}
+              .shell{max-width:900px;margin:auto;padding:18px}
+              header{background:linear-gradient(140deg,#173c35,#2d6655);color:white;padding:26px 18px;border-radius:22px;text-align:center}
+              h1{margin:0 0 8px;font-size:clamp(25px,5vw,36px)}
+              header p{margin:0;color:#e4eee9;line-height:1.8}
+              .parts{display:flex;gap:10px;margin:18px 0}
+              button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:12px 17px;background:#e6e3d8;color:#1c372f}
+              button.active,.primary{background:#1b5143;color:white}
+              button:disabled{opacity:.4;cursor:not-allowed}
+              #status{min-height:44px;padding:12px 14px;border-radius:12px;background:#fff;border:1px solid #e6e1d5;line-height:1.7}
+              .viewer{margin-top:14px;background:#fff;border:1px solid #e6e1d5;border-radius:18px;padding:12px;min-height:300px;display:flex;align-items:center;justify-content:center}
+              #pageImage{display:none;max-width:100%;max-height:72vh;object-fit:contain}
+              .empty{color:#6a786f;text-align:center;line-height:2}
+              .controls{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:14px 0}
+              #counter{min-width:105px;text-align:center;font-weight:bold}
+              .note{font-size:12px;color:#6b786f;text-align:center;line-height:1.8;margin:12px}
+              @media(max-width:520px){.shell{padding:12px}.parts button{flex:1;padding:12px 8px}.viewer{min-height:240px}}
             </style>
           </head>
           <body>
-            <header><div class="top"><h1>__TITLE__</h1><span class="count" id="counter"></span></div></header>
-            <main>
-              <div class="toolbar">
-                <button id="prev" type="button">السابق</button>
-                <select id="jump" aria-label="اختر رقم الصفحة"></select>
-                <button id="next" type="button">التالي</button>
-                <button id="zoomOut" type="button" aria-label="تصغير">−</button>
-                <button id="zoomIn" type="button" aria-label="تكبير">+</button>
+            <main class="shell">
+              <header>
+                <h1>كتاب نور البيان</h1>
+                <p>الجزء الأول والثاني — اختر الجزء لعرض صفحاته داخل التطبيق</p>
+              </header>
+              <nav class="parts" aria-label="أجزاء الكتاب">
+                <button id="part1Btn" class="active" onclick="openPart(1)">الجزء الأول</button>
+                <button id="part2Btn" onclick="openPart(2)">الجزء الثاني</button>
+              </nav>
+              <div id="status" role="status">جارٍ تجهيز قارئ الكتاب. يتطلب فتح الصفحات اتصالًا بالإنترنت أول مرة.</div>
+              <section class="viewer">
+                <div id="empty" class="empty">اختر الجزء لعرض صفحات الكتاب.</div>
+                <img id="pageImage" alt="صفحة من كتاب نور البيان">
+              </section>
+              <div class="controls">
+                <button id="prevBtn" onclick="movePage(-1)" disabled>السابق</button>
+                <span id="counter">— / —</span>
+                <button id="nextBtn" class="primary" onclick="movePage(1)" disabled>التالي</button>
               </div>
-              <div class="stage" id="stage"><img id="bookPage" alt="صفحة من كتاب نور البيان" /></div>
-              <p class="hint">استخدم السابق والتالي للتنقل بين الصفحات، ويمكنك تكبير الصفحة لقراءة التفاصيل.</p>
+              <p class="note">يتم فك ضغط ملف الجزء داخل المتصفح لعرض الصور. لا يتم تنزيل ملف ZIP كتطبيق منفصل.</p>
             </main>
+            <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
             <script>
-              const pages = __PAGES__;
-              let current = 0;
-              let zoom = 1;
-              const img = document.getElementById("bookPage");
+              const embedded = {
+                1: "__ZIP_PART1_BASE64__",
+                2: "__ZIP_PART2_BASE64__"
+              };
+              const archiveCache = {};
+              let currentPart = 1, pages = [], pageIndex = 0, currentObjectUrl = null;
+
+              const statusBox = document.getElementById("status");
+              const img = document.getElementById("pageImage");
+              const empty = document.getElementById("empty");
               const counter = document.getElementById("counter");
-              const jump = document.getElementById("jump");
-              const prev = document.getElementById("prev");
-              const next = document.getElementById("next");
-              pages.forEach((_, i) => {
-                const option = document.createElement("option");
-                option.value = i;
-                option.textContent = "صفحة " + (i + 1);
-                jump.appendChild(option);
-              });
-              function showPage() {
-                img.src = pages[current];
-                counter.textContent = "صفحة " + (current + 1) + " من " + pages.length;
-                jump.value = String(current);
-                prev.disabled = current === 0;
-                next.disabled = current === pages.length - 1;
-                zoom = 1;
-                img.style.width = "100%";
-                img.style.maxWidth = "100%";
+              const prevBtn = document.getElementById("prevBtn");
+              const nextBtn = document.getElementById("nextBtn");
+
+              function naturalSort(a,b) {
+                return a.localeCompare(b, "en", {numeric:true, sensitivity:"base"});
               }
-              prev.addEventListener("click", () => { if (current > 0) { current--; showPage(); } });
-              next.addEventListener("click", () => { if (current < pages.length - 1) { current++; showPage(); } });
-              jump.addEventListener("change", () => { current = Number(jump.value); showPage(); });
-              document.getElementById("zoomIn").addEventListener("click", () => {
-                zoom = Math.min(2.5, zoom + 0.25);
-                img.style.maxWidth = "none";
-                img.style.width = (zoom * 100) + "%";
+
+              async function openPart(part) {
+                currentPart = part;
+                document.getElementById("part1Btn").classList.toggle("active", part === 1);
+                document.getElementById("part2Btn").classList.toggle("active", part === 2);
+                statusBox.textContent = "جارٍ تجهيز الجزء " + (part === 1 ? "الأول" : "الثاني") + " وفك ضغطه داخل المتصفح...";
+                empty.style.display = "block";
+                empty.textContent = "جارٍ تحميل صفحات الكتاب...";
+                img.style.display = "none";
+                prevBtn.disabled = nextBtn.disabled = true;
+
+                try {
+                  if (!window.JSZip) throw new Error("تعذر تحميل مكتبة فك الضغط. تحقق من اتصال الإنترنت ثم أعد فتح الصفحة.");
+                  if (!archiveCache[part]) {
+                    archiveCache[part] = await JSZip.loadAsync(embedded[part], {base64:true});
+                  }
+                  const zip = archiveCache[part];
+                  pages = Object.keys(zip.files)
+                    .filter(name => !zip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name))
+                    .sort(naturalSort);
+
+                  if (!pages.length) {
+                    throw new Error("لم يتم العثور على صور صفحات داخل ملف هذا الجزء.");
+                  }
+
+                  pageIndex = 0;
+                  statusBox.textContent = "تم تجهيز الجزء " + (part === 1 ? "الأول" : "الثاني") + " — عدد الصفحات: " + pages.length;
+                  await showPage();
+                } catch (error) {
+                  empty.textContent = error.message || "حدث خطأ أثناء فتح الكتاب.";
+                  statusBox.textContent = "تعذر فتح هذا الجزء.";
+                  counter.textContent = "— / —";
+                  console.error(error);
+                }
+              }
+
+              async function showPage() {
+                const zip = archiveCache[currentPart];
+                const file = zip.file(pages[pageIndex]);
+                const blob = await file.async("blob");
+                if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+                currentObjectUrl = URL.createObjectURL(blob);
+                img.onload = () => {
+                  img.style.display = "block";
+                  empty.style.display = "none";
+                };
+                img.onerror = () => {
+                  img.style.display = "none";
+                  empty.style.display = "block";
+                  empty.textContent = "تعذر عرض هذه الصفحة.";
+                };
+                img.src = currentObjectUrl;
+                counter.textContent = (pageIndex + 1) + " / " + pages.length;
+                prevBtn.disabled = pageIndex === 0;
+                nextBtn.disabled = pageIndex === pages.length - 1;
+              }
+
+              async function movePage(direction) {
+                const next = pageIndex + direction;
+                if (next < 0 || next >= pages.length) return;
+                pageIndex = next;
+                await showPage();
+              }
+
+              window.addEventListener("beforeunload", () => {
+                if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
               });
-              document.getElementById("zoomOut").addEventListener("click", () => {
-                zoom = Math.max(0.75, zoom - 0.25);
-                img.style.width = (zoom * 100) + "%";
-                if (zoom <= 1) img.style.maxWidth = "100%";
-              });
-              document.addEventListener("keydown", event => {
-                if (event.key === "ArrowLeft" && current < pages.length - 1) { current++; showPage(); }
-                if (event.key === "ArrowRight" && current > 0) { current--; showPage(); }
-              });
-              showPage();
             </script>
           </body>
           </html>"""
-              page = (template
-                      .replace("__TITLE__", escape(title))
-                      .replace("__PAGES__", pages_json))
-              (folder / "index.html").write_text(page, encoding="utf-8")
 
-          results = {}
-          for key, number in (("part1", "الأول"), ("part2", "الثاني")):
-              folder = root / key
-              kind, entry, images = inspect_part(folder)
-              if kind == "images":
-                  create_image_reader(folder, number, images)
-                  entry = folder / "index.html"
-                  print(f"{key}: created image reader for {len(images)} pages")
-              else:
-                  print(f"{key}: using existing HTML page {entry}")
-              results[key] = entry.relative_to(root).as_posix()
-
-          def href(path):
-              return quote(path, safe="/")
-
-          (root / "index.html").write_text(f"""<!doctype html>
-          <html lang="ar" dir="rtl">
-          <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <meta name="theme-color" content="#173c35">
-            <meta name="description" content="كتاب نور البيان بجزأيه للقراءة عبر الإنترنت">
-            <title>كتاب نور البيان</title>
-            <style>
-              *{{box-sizing:border-box}}
-              body{{margin:0;min-height:100vh;padding:24px;display:grid;place-items:center;background:linear-gradient(145deg,#eef3ed,#faf8f1);font-family:Tahoma,Arial,sans-serif;color:#18382f}}
-              main{{width:min(760px,100%)}}
-              header{{padding:38px 24px;border-radius:26px;text-align:center;color:#fff;background:linear-gradient(135deg,#153d35,#286052);box-shadow:0 18px 45px #173c3525}}
-              .mark{{width:62px;height:62px;margin:0 auto 16px;display:grid;place-items:center;border:1px solid #ffffff70;border-radius:18px;color:#f0d49b;font-size:30px}}
-              h1{{margin:0;font-size:clamp(28px,5vw,40px)}}
-              header p{{max-width:540px;margin:14px auto 0;line-height:1.9;color:#e3eee9}}
-              h2{{margin:27px 0 14px;text-align:center;font-size:19px}}
-              .parts{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}}
-              a.part{{display:block;padding:24px 20px;border:1px solid #e5e0d5;border-radius:20px;background:#fff;color:inherit;text-decoration:none;box-shadow:0 8px 24px #20372b0d}}
-              .num{{width:42px;height:42px;display:grid;place-items:center;margin-bottom:14px;border-radius:13px;background:#f3ead8;color:#795923;font-weight:bold}}
-              .part h3{{margin:0 0 8px;font-size:21px}}
-              .part p{{margin:0;color:#63766f;font-size:14px;line-height:1.8}}
-              .button{{display:inline-block;margin-top:18px;padding:11px 16px;border-radius:12px;background:#17463c;color:#fff;font-size:14px;font-weight:bold}}
-              footer{{margin-top:20px;text-align:center;color:#78857e;font-size:12px;line-height:1.8}}
-              @media(max-width:520px){{body{{padding:15px}}header{{padding:30px 18px}}.parts{{grid-template-columns:1fr}}}}
-            </style>
-          </head>
-          <body><main>
-            <header><div class="mark" aria-hidden="true">✦</div><h1>كتاب نور البيان</h1>
-              <p>اختر الجزء الذي تريد قراءته. تُعرض صفحات الكتاب مباشرة عبر الإنترنت داخل التطبيق.</p>
-            </header>
-            <h2>اختر جزء الكتاب</h2>
-            <section class="parts">
-              <a class="part" href="{escape(href(results['part1']), quote=True)}">
-                <div class="num">١</div><h3>الجزء الأول</h3><p>فتح وقراءة الجزء الأول من كتاب نور البيان.</p><span class="button">فتح الجزء الأول ←</span>
-              </a>
-              <a class="part" href="{escape(href(results['part2']), quote=True)}">
-                <div class="num">٢</div><h3>الجزء الثاني</h3><p>فتح وقراءة الجزء الثاني من كتاب نور البيان.</p><span class="button">فتح الجزء الثاني ←</span>
-              </a>
-            </section>
-            <footer>يتطلب عرض الكتاب اتصالًا بالإنترنت.</footer>
-          </main></body></html>""", encoding="utf-8")
-          print("Book website prepared successfully.")
+          html = html.replace("__ZIP_PART1_BASE64__", part1)
+          html = html.replace("__ZIP_PART2_BASE64__", part2)
+          Path("site/index.html").write_text(html, encoding="utf-8")
+          print("Created one HTML page with both ZIP archives embedded.")
+          print("HTML size:", Path("site/index.html").stat().st_size, "bytes")
           PY
 
       - name: Configure GitHub Pages
