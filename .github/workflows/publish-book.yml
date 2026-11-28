@@ -43,6 +43,17 @@ jobs:
           from pathlib import Path
           import base64
 
+          import zipfile
+          from collections import Counter
+
+          for label, archive_path in [("PART 1", "/tmp/noor-part1.zip"), ("PART 2", "/tmp/noor-part2.zip")]:
+              with zipfile.ZipFile(archive_path) as archive:
+                  files = [name for name in archive.namelist() if not name.endswith("/")]
+                  extensions = Counter(Path(name).suffix.lower() or "[no extension]" for name in files)
+                  image_files = [name for name in files if Path(name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}]
+                  print(f"{label}: {len(files)} files; {len(image_files)} image files; extensions={dict(extensions)}")
+                  print(f"{label} first image paths: {image_files[:8]}")
+
           part1 = base64.b64encode(Path("/tmp/noor-part1.zip").read_bytes()).decode("ascii")
           part2 = base64.b64encode(Path("/tmp/noor-part2.zip").read_bytes()).decode("ascii")
           jszip = Path("/tmp/jszip.min.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
@@ -182,7 +193,13 @@ jobs:
                     const zip = archiveCache[currentPart];
                     const file = zip.file(pages[pageIndex]);
                     if (!file) throw new Error("ملف الصفحة غير موجود داخل الأرشيف.");
-                    const blob = await file.async("blob");
+                    const bytes = await file.async("uint8array");
+                    const extension = pages[pageIndex].split(".").pop().toLowerCase();
+                    const mime = extension === "jpg" || extension === "jpeg" ? "image/jpeg" :
+                      extension === "png" ? "image/png" :
+                      extension === "webp" ? "image/webp" :
+                      extension === "gif" ? "image/gif" : "application/octet-stream";
+                    const blob = new Blob([bytes], {type:mime});
                     if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
                     currentObjectUrl = URL.createObjectURL(blob);
 
