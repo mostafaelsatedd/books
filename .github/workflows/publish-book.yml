@@ -262,6 +262,44 @@ jobs:
           print("HTML size:", Path("site/index.html").stat().st_size, "bytes")
           PY
 
+      - name: Verify the embedded ZIP reader in Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm init -y >/dev/null 2>&1
+          npm install --no-save playwright >/dev/null 2>&1
+          npx playwright install chromium
+          cat > /tmp/check-reader.cjs <<'JS'
+          const { chromium } = require("playwright");
+          const path = require("path");
+          (async () => {
+            const browser = await chromium.launch({ headless: true, args: ["--allow-file-access-from-files"] });
+            const page = await browser.newPage();
+            page.on("pageerror", error => console.error("BROWSER_PAGE_ERROR:", error.message));
+            page.on("console", message => { if (message.type() === "error") console.error("BROWSER_CONSOLE_ERROR:", message.text()); });
+            try {
+              await page.goto("file://" + path.resolve("site/index.html"), { waitUntil: "load", timeout: 180000 });
+              await page.waitForFunction(() => {
+                const image = document.getElementById("pageImage");
+                const status = document.getElementById("status")?.innerText || "";
+                return (image && image.complete && image.naturalWidth > 0) || status.includes("تعذر");
+              }, { timeout: 90000 });
+              const result = await page.evaluate(() => ({
+                title: document.title,
+                status: document.getElementById("status")?.innerText,
+                imageWidth: document.getElementById("pageImage")?.naturalWidth,
+                imageHeight: document.getElementById("pageImage")?.naturalHeight,
+                counter: document.getElementById("counter")?.innerText
+              }));
+              console.log("BOOK_READER_BROWSER_TEST:", JSON.stringify(result));
+              if (!result.imageWidth) throw new Error("Reader failed to display the first book page.");
+            } finally {
+              await browser.close();
+            }
+          })().catch(error => { console.error(error); process.exit(1); });
+          JS
+          node /tmp/check-reader.cjs
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
