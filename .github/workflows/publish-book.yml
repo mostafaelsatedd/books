@@ -1,0 +1,140 @@
+name: Publish Noor Al-Bayan book
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/publish-book.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the two book archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p site/part1 site/part2
+          curl --retry 3 --fail --location \
+            "https://github.com/mostafaelsatedd/books/releases/download/1.0.0/noor.albayan.1.zip" \
+            --output /tmp/noor-part1.zip
+          curl --retry 3 --fail --location \
+            "https://github.com/mostafaelsatedd/books/releases/download/1.0.0/noor.albyan.2.zip" \
+            --output /tmp/noor-part2.zip
+          unzip -q /tmp/noor-part1.zip -d site/part1
+          unzip -q /tmp/noor-part2.zip -d site/part2
+
+      - name: Generate the book home page
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.parse import quote
+          from html import escape
+
+          root = Path("site")
+
+          def find_entry(folder: Path) -> Path:
+              files = [p for p in folder.rglob("*") if p.is_file()]
+              html_files = [p for p in files if p.suffix.lower() in {".html", ".htm"}]
+              if not html_files:
+                  sample = "\\n".join(str(p.relative_to(root)) for p in files[:30])
+                  raise SystemExit(
+                      f"No HTML page was found inside {folder}. Files found:\\n{sample}"
+                  )
+              index_files = [p for p in html_files if p.name.lower() in {"index.html", "index.htm"}]
+              candidates = index_files or html_files
+              return sorted(candidates, key=lambda p: (len(p.parts), str(p).lower()))[0]
+
+          part1 = find_entry(root / "part1")
+          part2 = find_entry(root / "part2")
+
+          def link_for(path: Path) -> str:
+              return quote(path.relative_to(root).as_posix(), safe="/")
+
+          (root / "index.html").write_text(f"""<!doctype html>
+          <html lang="ar" dir="rtl">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="theme-color" content="#173c35">
+            <meta name="description" content="كتاب نور البيان بجزأيه للقراءة عبر الإنترنت">
+            <title>كتاب نور البيان</title>
+            <style>
+              *{{box-sizing:border-box}}
+              body{{margin:0;min-height:100vh;padding:24px;display:grid;place-items:center;background:linear-gradient(145deg,#eef3ed,#faf8f1);font-family:Tahoma,Arial,sans-serif;color:#18382f}}
+              main{{width:min(760px,100%)}}
+              header{{padding:38px 24px;border-radius:26px;text-align:center;color:#fff;background:linear-gradient(135deg,#153d35,#286052);box-shadow:0 18px 45px #173c3525}}
+              .mark{{width:62px;height:62px;margin:0 auto 16px;display:grid;place-items:center;border:1px solid #ffffff70;border-radius:18px;color:#f0d49b;font-size:30px}}
+              h1{{margin:0;font-size:clamp(28px,5vw,40px)}}
+              header p{{max-width:540px;margin:14px auto 0;line-height:1.9;color:#e3eee9}}
+              h2{{margin:27px 0 14px;text-align:center;font-size:19px}}
+              .parts{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}}
+              a.part{{display:block;padding:24px 20px;border:1px solid #e5e0d5;border-radius:20px;background:#fff;color:inherit;text-decoration:none;box-shadow:0 8px 24px #20372b0d}}
+              .num{{width:42px;height:42px;display:grid;place-items:center;margin-bottom:14px;border-radius:13px;background:#f3ead8;color:#795923;font-weight:bold}}
+              .part h3{{margin:0 0 8px;font-size:21px}}
+              .part p{{margin:0;color:#63766f;font-size:14px;line-height:1.8}}
+              .button{{display:inline-block;margin-top:18px;padding:11px 16px;border-radius:12px;background:#17463c;color:#fff;font-size:14px;font-weight:bold}}
+              footer{{margin-top:20px;text-align:center;color:#78857e;font-size:12px;line-height:1.8}}
+              @media(max-width:520px){{body{{padding:15px}}header{{padding:30px 18px}}.parts{{grid-template-columns:1fr}}}}
+            </style>
+          </head>
+          <body>
+            <main>
+              <header>
+                <div class="mark" aria-hidden="true">✦</div>
+                <h1>كتاب نور البيان</h1>
+                <p>اختر الجزء الذي تريد قراءته. سيتم فتح صفحات الكتاب مباشرة عبر الإنترنت داخل التطبيق.</p>
+              </header>
+              <h2>اختر جزء الكتاب</h2>
+              <section class="parts">
+                <a class="part" href="{escape(link_for(part1), quote=True)}">
+                  <div class="num">١</div><h3>الجزء الأول</h3>
+                  <p>فتح وقراءة الجزء الأول من كتاب نور البيان.</p>
+                  <span class="button">فتح الجزء الأول ←</span>
+                </a>
+                <a class="part" href="{escape(link_for(part2), quote=True)}">
+                  <div class="num">٢</div><h3>الجزء الثاني</h3>
+                  <p>فتح وقراءة الجزء الثاني من كتاب نور البيان.</p>
+                  <span class="button">فتح الجزء الثاني ←</span>
+                </a>
+              </section>
+              <footer>يتطلب عرض الكتاب اتصالًا بالإنترنت.</footer>
+            </main>
+          </body>
+          </html>""", encoding="utf-8")
+
+          print("Part 1 entry:", part1)
+          print("Part 2 entry:", part2)
+          print("Static site prepared successfully.")
+          PY
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the website
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
