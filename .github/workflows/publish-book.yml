@@ -35,33 +35,150 @@ jobs:
           unzip -q /tmp/noor-part1.zip -d site/part1
           unzip -q /tmp/noor-part2.zip -d site/part2
 
-      - name: Generate the book home page
+      - name: Prepare HTML pages or create image book readers
         shell: bash
         run: |
+          set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           from urllib.parse import quote
           from html import escape
+          import json
+          import re
 
           root = Path("site")
+          image_exts = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
-          def find_entry(folder: Path) -> Path:
+          def natural_key(path):
+              return [int(part) if part.isdigit() else part.lower()
+                      for part in re.split(r"(\d+)", path.as_posix())]
+
+          def inspect_part(folder):
               files = [p for p in folder.rglob("*") if p.is_file()]
               html_files = [p for p in files if p.suffix.lower() in {".html", ".htm"}]
-              if not html_files:
-                  sample = "\\n".join(str(p.relative_to(root)) for p in files[:30])
-                  raise SystemExit(
-                      f"No HTML page was found inside {folder}. Files found:\\n{sample}"
-                  )
-              index_files = [p for p in html_files if p.name.lower() in {"index.html", "index.htm"}]
-              candidates = index_files or html_files
-              return sorted(candidates, key=lambda p: (len(p.parts), str(p).lower()))[0]
+              if html_files:
+                  indexes = [p for p in html_files if p.name.lower() in {"index.html", "index.htm"}]
+                  candidates = indexes or html_files
+                  entry = sorted(candidates, key=lambda p: (len(p.parts), str(p).lower()))[0]
+                  return ("html", entry, [])
+              images = sorted(
+                  [p for p in files if p.suffix.lower() in image_exts],
+                  key=lambda p: natural_key(p.relative_to(folder))
+              )
+              if images:
+                  return ("images", None, images)
+              sample = "\n".join(str(p.relative_to(root)) for p in files[:40])
+              raise SystemExit(f"No HTML pages or book images found in {folder}. Files:\n{sample}")
 
-          part1 = find_entry(root / "part1")
-          part2 = find_entry(root / "part2")
+          def create_image_reader(folder, part_number, image_paths):
+              urls = [
+                  quote(p.relative_to(folder).as_posix(), safe="/")
+                  for p in image_paths
+              ]
+              pages_json = json.dumps(urls, ensure_ascii=False).replace("</", "<\\/")
+              title = f"نور البيان - الجزء {part_number}"
+              template = r"""<!doctype html>
+          <html lang="ar" dir="rtl">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=3">
+            <meta name="theme-color" content="#173c35">
+            <title>__TITLE__</title>
+            <style>
+              *{box-sizing:border-box}
+              body{margin:0;background:#f3f1eb;color:#213b32;font-family:Tahoma,Arial,sans-serif}
+              header{position:sticky;top:0;z-index:5;padding:14px 12px;background:#173f36;color:#fff;box-shadow:0 3px 14px #142d2530}
+              .top{max-width:900px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:10px}
+              h1{margin:0;font-size:18px}
+              .count{font-size:13px;color:#e6eee9;white-space:nowrap}
+              main{max-width:980px;margin:16px auto;padding:0 10px}
+              .toolbar{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+              button,select{border:1px solid #d9d6ca;border-radius:10px;background:#fff;color:#214237;padding:10px 13px;font:inherit;font-size:14px}
+              button:disabled{opacity:.4}
+              .stage{min-height:55vh;display:grid;place-items:center;overflow:auto;padding:8px;border:1px solid #e2ded2;border-radius:15px;background:#fff;box-shadow:0 8px 26px #23372a10}
+              #bookPage{display:block;width:100%;height:auto;max-width:100%;object-fit:contain;border-radius:3px}
+              .hint{text-align:center;color:#727c74;font-size:12px;line-height:1.8;margin:12px 0 24px}
+              @media(max-width:500px){header{padding:12px 10px}h1{font-size:16px}main{margin:10px auto}.stage{min-height:48vh;padding:4px}button,select{padding:9px 10px}}
+            </style>
+          </head>
+          <body>
+            <header><div class="top"><h1>__TITLE__</h1><span class="count" id="counter"></span></div></header>
+            <main>
+              <div class="toolbar">
+                <button id="prev" type="button">السابق</button>
+                <select id="jump" aria-label="اختر رقم الصفحة"></select>
+                <button id="next" type="button">التالي</button>
+                <button id="zoomOut" type="button" aria-label="تصغير">−</button>
+                <button id="zoomIn" type="button" aria-label="تكبير">+</button>
+              </div>
+              <div class="stage" id="stage"><img id="bookPage" alt="صفحة من كتاب نور البيان" /></div>
+              <p class="hint">استخدم السابق والتالي للتنقل بين الصفحات، ويمكنك تكبير الصفحة لقراءة التفاصيل.</p>
+            </main>
+            <script>
+              const pages = __PAGES__;
+              let current = 0;
+              let zoom = 1;
+              const img = document.getElementById("bookPage");
+              const counter = document.getElementById("counter");
+              const jump = document.getElementById("jump");
+              const prev = document.getElementById("prev");
+              const next = document.getElementById("next");
+              pages.forEach((_, i) => {
+                const option = document.createElement("option");
+                option.value = i;
+                option.textContent = "صفحة " + (i + 1);
+                jump.appendChild(option);
+              });
+              function showPage() {
+                img.src = pages[current];
+                counter.textContent = "صفحة " + (current + 1) + " من " + pages.length;
+                jump.value = String(current);
+                prev.disabled = current === 0;
+                next.disabled = current === pages.length - 1;
+                zoom = 1;
+                img.style.width = "100%";
+                img.style.maxWidth = "100%";
+              }
+              prev.addEventListener("click", () => { if (current > 0) { current--; showPage(); } });
+              next.addEventListener("click", () => { if (current < pages.length - 1) { current++; showPage(); } });
+              jump.addEventListener("change", () => { current = Number(jump.value); showPage(); });
+              document.getElementById("zoomIn").addEventListener("click", () => {
+                zoom = Math.min(2.5, zoom + 0.25);
+                img.style.maxWidth = "none";
+                img.style.width = (zoom * 100) + "%";
+              });
+              document.getElementById("zoomOut").addEventListener("click", () => {
+                zoom = Math.max(0.75, zoom - 0.25);
+                img.style.width = (zoom * 100) + "%";
+                if (zoom <= 1) img.style.maxWidth = "100%";
+              });
+              document.addEventListener("keydown", event => {
+                if (event.key === "ArrowLeft" && current < pages.length - 1) { current++; showPage(); }
+                if (event.key === "ArrowRight" && current > 0) { current--; showPage(); }
+              });
+              showPage();
+            </script>
+          </body>
+          </html>"""
+              page = (template
+                      .replace("__TITLE__", escape(title))
+                      .replace("__PAGES__", pages_json))
+              (folder / "index.html").write_text(page, encoding="utf-8")
 
-          def link_for(path: Path) -> str:
-              return quote(path.relative_to(root).as_posix(), safe="/")
+          results = {}
+          for key, number in (("part1", "الأول"), ("part2", "الثاني")):
+              folder = root / key
+              kind, entry, images = inspect_part(folder)
+              if kind == "images":
+                  create_image_reader(folder, number, images)
+                  entry = folder / "index.html"
+                  print(f"{key}: created image reader for {len(images)} pages")
+              else:
+                  print(f"{key}: using existing HTML page {entry}")
+              results[key] = entry.relative_to(root).as_posix()
+
+          def href(path):
+              return quote(path, safe="/")
 
           (root / "index.html").write_text(f"""<!doctype html>
           <html lang="ar" dir="rtl">
@@ -90,34 +207,22 @@ jobs:
               @media(max-width:520px){{body{{padding:15px}}header{{padding:30px 18px}}.parts{{grid-template-columns:1fr}}}}
             </style>
           </head>
-          <body>
-            <main>
-              <header>
-                <div class="mark" aria-hidden="true">✦</div>
-                <h1>كتاب نور البيان</h1>
-                <p>اختر الجزء الذي تريد قراءته. سيتم فتح صفحات الكتاب مباشرة عبر الإنترنت داخل التطبيق.</p>
-              </header>
-              <h2>اختر جزء الكتاب</h2>
-              <section class="parts">
-                <a class="part" href="{escape(link_for(part1), quote=True)}">
-                  <div class="num">١</div><h3>الجزء الأول</h3>
-                  <p>فتح وقراءة الجزء الأول من كتاب نور البيان.</p>
-                  <span class="button">فتح الجزء الأول ←</span>
-                </a>
-                <a class="part" href="{escape(link_for(part2), quote=True)}">
-                  <div class="num">٢</div><h3>الجزء الثاني</h3>
-                  <p>فتح وقراءة الجزء الثاني من كتاب نور البيان.</p>
-                  <span class="button">فتح الجزء الثاني ←</span>
-                </a>
-              </section>
-              <footer>يتطلب عرض الكتاب اتصالًا بالإنترنت.</footer>
-            </main>
-          </body>
-          </html>""", encoding="utf-8")
-
-          print("Part 1 entry:", part1)
-          print("Part 2 entry:", part2)
-          print("Static site prepared successfully.")
+          <body><main>
+            <header><div class="mark" aria-hidden="true">✦</div><h1>كتاب نور البيان</h1>
+              <p>اختر الجزء الذي تريد قراءته. تُعرض صفحات الكتاب مباشرة عبر الإنترنت داخل التطبيق.</p>
+            </header>
+            <h2>اختر جزء الكتاب</h2>
+            <section class="parts">
+              <a class="part" href="{escape(href(results['part1']), quote=True)}">
+                <div class="num">١</div><h3>الجزء الأول</h3><p>فتح وقراءة الجزء الأول من كتاب نور البيان.</p><span class="button">فتح الجزء الأول ←</span>
+              </a>
+              <a class="part" href="{escape(href(results['part2']), quote=True)}">
+                <div class="num">٢</div><h3>الجزء الثاني</h3><p>فتح وقراءة الجزء الثاني من كتاب نور البيان.</p><span class="button">فتح الجزء الثاني ←</span>
+              </a>
+            </section>
+            <footer>يتطلب عرض الكتاب اتصالًا بالإنترنت.</footer>
+          </main></body></html>""", encoding="utf-8")
+          print("Book website prepared successfully.")
           PY
 
       - name: Configure GitHub Pages
